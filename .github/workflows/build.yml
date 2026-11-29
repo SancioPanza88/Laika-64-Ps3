@@ -38,7 +38,7 @@ jobs:
         run: |
           VERSION=$(cat PORT_VERSION 2>/dev/null || echo 1.0.0)
           BUILD_ID=$(echo $GITHUB_SHA | cut -c1-12)
-          make -k -j"$(nproc)" pkg PORTVER=$VERSION BUILD_ID=$BUILD_ID
+          make pkg JOBS="$(nproc)" PORTVER=$VERSION BUILD_ID=$BUILD_ID
           mkdir -p out
           cp LAIKA64-PS3.gnpdrm.pkg out/LAIKA64-PS3.pkg
           cp LAIKA64-PS3.pkg out/LAIKA64-PS3-debug.pkg

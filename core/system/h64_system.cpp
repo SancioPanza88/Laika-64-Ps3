@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../common/h64_endian.h"
 #include "../common/h64_fenv.h"
 #include "../common/h64_mem.h"
 #include "../common/h64_log.h"
@@ -110,6 +111,37 @@ void h64_system_step(H64System *sys)
     h64_cpu_step(sys);
 }
 
+// PS3 port: the interpreter's idle loops. "b ." or "j ." with a nop in its
+// delay slot (libultra's idle thread, the test ROMs' end loop) changes nothing
+// until an event: interrupts, DMA, the RSP and the VI all come through the
+// scheduler, as the recompiler's idle-loop skip relies on (h64_jit.cpp). Its
+// iterations up to the next event (or the end of the run) are counted at once:
+// the same cycles and instruction count as running them one by one.
+static int interp_idle_skip(H64System *sys, u64 end)
+{
+    H64Cpu *cpu = &sys->cpu;
+    u32 pc32 = (u32)cpu->pc, pa, op, sr;
+    u64 limit, k, per;
+    if (!sys->options.idleSkip || cpu->branchPending || cpu->pc != (u64)(s64)(s32)pc32 || (pc32 >> 30) != 2) return 0;
+    if (cpu->nextPc != cpu->pc + 4) return 0;
+    pa = pc32 & 0x1FFFFFFFu;
+    if (pa + 8 > H64_RDRAM_SIZE) return 0;
+    op = h64_load_be32(sys->rdram + pa);
+    if (h64_load_be32(sys->rdram + pa + 4) != 0) return 0;
+    if (op != 0x1000FFFFu && !((op >> 26) == 2 && ((((pc32 + 4) & 0xF0000000u) | ((op & 0x03FFFFFFu) << 2)) == pc32)))
+        return 0;
+    sr = (u32)cpu->cop0[CP0_STATUS];
+    if ((sr & SR_IE) && !(sr & (SR_EXL | SR_ERL)) && (cpu->cop0[CP0_CAUSE] & sr & SR_IM)) return 0;
+    limit = sys->sched.next < end ? sys->sched.next : end;
+    if (limit == H64_NEVER || limit <= cpu->cycles) return 0;
+    per = 2ull * cpu->cpi;
+    k = (limit - cpu->cycles) / per;
+    if (!k) return 0;
+    cpu->cycles += k * per;
+    cpu->instructions += 2 * k;
+    return 1;
+}
+
 void h64_system_run_cycles(H64System *sys, u64 cycles)
 {
     if (sys->jit) { h64_jit_run(sys, cycles); return; }
@@ -123,6 +155,7 @@ void h64_system_run_cycles(H64System *sys, u64 cycles)
             if (ev < 0) break;
             h64_device_event(sys, ev);
         }
+        if (interp_idle_skip(sys, end)) continue;
         h64_cpu_step(sys);
     }
 }

@@ -89,6 +89,7 @@ struct H64Options
     int hleBoot;        // 1: skip IPL3 and set up its results directly
     int emux;           // 1: answer the EMUX emulator-extension COP0 instructions
                         //    (XDETECT/XLOG/XIOCTL, used by n64-systemtest); 0: NOPs
+    int idleSkip;       // PS3 port: the interpreter counts idle loops (b . / j . + nop) up to the next event at once
     int noRdpDraw;      // 1: RDP commands are accepted (syncs, interrupts) but nothing is drawn;
                         //    for long CPU checks such as the recompiler lockstep (not for play)
     int hleAudio;       // 1: audio RSP tasks run in C++ (core/hle) instead of on the LLE RSP

@@ -26,8 +26,9 @@ CONTENTID	:=	UP0001-$(APPID)_00-0000000000000000
 ICON0		:=	$(CURDIR)/pkgfiles/ICON0.PNG
 SFOXML		:=	$(CURDIR)/sfo.xml
 
-H64VER		:=	$(shell cat VERSION)
-PORTVER		?=	1.0.0
+H64VER		?=	$(shell cat $(CURDIR)/VERSION)
+PORTVER		?=	$(shell cat $(CURDIR)/PORT_VERSION)
+export H64VER PORTVER
 BUILD_ID	?=	local
 
 #---------------------------------------------------------------------------------
@@ -40,7 +41,7 @@ CFLAGS		=	$(COMMON) -std=gnu99 -Wall -Wno-unused-function
 CXXFLAGS	=	$(COMMON) -std=gnu++11 -Wall -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare
 LDFLAGS		=	$(MACHDEP) -Wl,-Map,$(notdir $@).map
 
-LIBS		:=	-lstdc++ -lrsx -lgcm_sys -lio -laudio -lnet -lnetctl -lsysutil -lsysmodule -lsysfs -lrt -llv2 -lm
+LIBS		:=	-lstdc++ -lrsx -lgcm_sys -lio -laudio -lsysutil -lsysmodule -lrt -llv2 -lm
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
@@ -64,15 +65,18 @@ export LIBPATHS	:=	$(LIBPSL1GHT_LIB) -L$(PORTLIBS)/lib
 
 .PHONY: $(BUILD) clean pkg
 
+# la compilazione parallela avviene solo dentro build/ (JOBS=n), mai al livello superiore
+JOBS		?=	1
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+	@$(MAKE) --no-print-directory -j$(JOBS) -C $(BUILD) -f $(CURDIR)/Makefile
 
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(OUTPUT).elf $(OUTPUT).self $(OUTPUT).fake.self $(OUTPUT)*.pkg
 
-pkg: $(BUILD) $(OUTPUT).pkg
+pkg: $(BUILD)
+	@$(MAKE) --no-print-directory $(OUTPUT).pkg
 
 #---------------------------------------------------------------------------------
 else

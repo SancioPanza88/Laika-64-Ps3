@@ -1,5 +1,22 @@
 # Third-party code and data
 
+## LAIKA 64 PS3 (questo port)
+
+Questo repository contiene il **core** di LAIKA 64 (cartella `core/`, `render/api.h`) e `third_party/zlib/`, presi da
+https://github.com/ErickaguirreD/Laika64 (versione 3.6.8), più il frontend per PlayStation 3 in `platform/ps3/`.
+Le righe della tabella più sotto che parlano di file in `platform/xbox360/` o in altre cartelle di `third_party/`
+descrivono il progetto originale: quei file **non** sono inclusi qui.
+
+| Cosa | Dove | Origine | Licenza |
+|---|---|---|---|
+| Core di emulazione N64 (CPU, RSP, RDP software, HLE, VI, salvataggi, stati, ricompilatore) | `core/`, `render/api.h` | LAIKA 64 di ErickaguirreD, https://github.com/ErickaguirreD/Laika64. Modifiche per il PS3: FPU del Cell (`core/common/h64_fenv.cpp`), funzioni POSIX nel modulo trucchi, salto dei cicli di attesa nell'interprete (`core/system/h64_system.cpp`, opzione `idleSkip`) | GPL v2 |
+| Interfaccia 2D, livello di piattaforma PS3 (video, controller, file) | `platform/ps3/gfx.c`, `util.c`, `platform_ps3.c` (in parte) | SSPI PS3 (https://github.com/SancioPanza88/sspi-ps3), dello stesso autore del port | MIT, qui distribuito sotto GPL v2 |
+| Font Inter (Regular, Medium, SemiBold) rasterizzato in `platform/ps3/font_data.c` da `tools/gen_font.py` | `platform/ps3/font_data.c` | Inter di Rasmus Andersson, https://rsms.me/inter/ | SIL Open Font License 1.1 |
+| Logo e immagini di LAIKA 64 (icona XMB, sfondo, logo nell'interfaccia) | `pkgfiles/`, `tools/laika_logo.png`, `platform/ps3/image_data.c` | Progetto LAIKA 64 (`platform/xbox360/title/art/`, `platform/xbox360/tools/laika_logo.png`) | come il progetto originale |
+| Memoria eseguibile tramite PS3MAPI (syscall 8, opcode 0x0033) | `platform/ps3/platform_ps3.c` (`plat_exec_alloc`) | Interfaccia di PS3 Manager API (_NzV_) come implementata in Cobra/PS3HEN; idea dalla libreria ps3mapidynarec di crystalct (GPL v2). Nessun codice copiato | - |
+
+## Progetto originale (LAIKA 64 per Xbox 360)
+
 LAIKA 64 (formerly Harissa64) V2 is licensed under the GPL v2. Code or data not written for this project is listed here with its origin and licence.
 
 | What | Where | Origin | Licence |
