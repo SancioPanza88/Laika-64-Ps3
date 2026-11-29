@@ -88,7 +88,11 @@ DEPENDS	:=	$(OFILES:.o=.d)
 $(OUTPUT).self: $(OUTPUT).elf
 $(OUTPUT).elf:	$(OFILES)
 
-shaders_gen.c: $(wildcard $(TOPDIR)/platform/ps3/shaders/*) $(TOPDIR)/tools/gen_shaders.py
+$(TOPDIR)/tools/cgcomp/cgcomp: $(wildcard $(TOPDIR)/tools/cgcomp/source/*.cpp)
+	@echo cgcomp ...
+	@g++ -O2 -w -I$(TOPDIR)/tools/cgcomp/include $^ -ldl -o $@
+
+shaders_gen.c: $(wildcard $(TOPDIR)/platform/ps3/shaders/*) $(TOPDIR)/tools/gen_shaders.py $(TOPDIR)/tools/cgcomp/cgcomp
 	@echo shaders ...
 	@python3 $(TOPDIR)/tools/gen_shaders.py $(TOPDIR)/platform/ps3/shaders $@ shaders_tmp
 

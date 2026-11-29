@@ -22,7 +22,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git make xz-utils \
-            python2.7 libgmp10 libssl1.1 libelf1 zlib1g python3 software-properties-common
+            python2.7 libgmp10 libssl1.1 libelf1 zlib1g python3 software-properties-common g++
           # cgcomp (compilatore degli shader RSX) usa la libreria Cg di NVIDIA (pacchetti multiverse)
           add-apt-repository -y multiverse && apt-get update
           apt-get install -y --no-install-recommends nvidia-cg-toolkit libcg nvidia-cg-dev

@@ -4,12 +4,12 @@
 // Il PS3 non può compilare shader mentre gira, quindi qui le stesse formule usano dei pesi:
 // ogni ingresso A, B, C, D è una somma pesata dei candidati, con peso 1 su quello scelto
 // (k0..k35, calcolati dal renderer per ogni modo). Stessi ingressi e stesso ordine della 360.
-// Varianti: POINT3 (filtro a 3 punti dell'RDP), DEPTH (profondità scritta dallo shader), ADITHER.
+// Varianti: POINT3 (filtro a 3 punti dell'RDP), ZOUT (profondità scritta dallo shader), ADITHER.
 #ifndef POINT3
 #define POINT3 0
 #endif
-#ifndef DEPTH
-#define DEPTH 0
+#ifndef ZOUT
+#define ZOUT 0
 #endif
 #ifndef ADITHER
 #define ADITHER 0
@@ -71,7 +71,7 @@ void main(float4 col : COLOR0, float4 tc : TEXCOORD0, float4 lcol : TEXCOORD1, f
           uniform float4 k30, uniform float4 k31, uniform float4 k32, uniform float4 k33, uniform float4 k34,
           uniform float4 k35, uniform float4 k36,
           out float4 oColor : COLOR
-#if DEPTH
+#if ZOUT
           , out float oDepth : DEPTH
 #endif
           )
@@ -100,7 +100,7 @@ void main(float4 col : COLOR0, float4 tc : TEXCOORD0, float4 lcol : TEXCOORD1, f
 #if ADITHER
     clip(o.a - frac(sin(dot(wpos.xy + c10.xy, float2(12.9898, 78.233))) * 43758.5453) - 0.002);
 #endif
-#if DEPTH
+#if ZOUT
     float z = lw.y / lw.x;
     oDepth = saturate(z + c7.x + c7.y * max(abs(ddx(z)), abs(ddy(z))));
 #endif

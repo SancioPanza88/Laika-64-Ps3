@@ -30,12 +30,17 @@ for screen in (2, 3):
 for p in (0, 1):
     for dz in (0, 1):
         for a in (0, 1):
-            jobs.append(('fp_comb_p%d_d%d_a%d' % (p, dz, a), 'fp_comb.fcg', 'f', ['POINT3=%d' % p, 'DEPTH=%d' % dz, 'ADITHER=%d' % a]))
+            jobs.append(('fp_comb_p%d_d%d_a%d' % (p, dz, a), 'fp_comb.fcg', 'f', ['POINT3=%d' % p, 'ZOUT=%d' % dz, 'ADITHER=%d' % a]))
 
-cgcomp = 'cgcomp'
+# il cgcomp del progetto (tools/cgcomp, con la correzione dei registri di uscita), altrimenti quello di PSL1GHT
+cgcomp = os.environ.get('CGCOMP') or 'cgcomp'
+here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cgcomp', 'cgcomp')
 ps3dev = os.environ.get('PS3DEV')
-if ps3dev and os.path.exists(os.path.join(ps3dev, 'bin', 'cgcomp')):
-    cgcomp = os.path.join(ps3dev, 'bin', 'cgcomp')
+if not os.environ.get('CGCOMP'):
+    if os.path.exists(here):
+        cgcomp = here
+    elif ps3dev and os.path.exists(os.path.join(ps3dev, 'bin', 'cgcomp')):
+        cgcomp = os.path.join(ps3dev, 'bin', 'cgcomp')
 
 blobs = []
 failed = 0

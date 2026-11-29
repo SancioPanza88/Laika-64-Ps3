@@ -6,3 +6,4 @@ build/
 /out/
 /host/
 /platform/ps3/gen/
+tools/cgcomp/cgcomp
