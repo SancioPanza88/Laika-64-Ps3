@@ -478,11 +478,21 @@ static const char *setting_value(int idx, int v)
         if (v == 0) return L("Mai", "Never");
         str_printf(buf, sizeof(buf), L("Mostra 1 fotogramma su %d", "Show 1 frame in %d"), v + 1);
         return buf;
-    case 4: return v == ASPECT_43 ? "4:3" : v == ASPECT_FULL ? L("Schermo intero (16:9)", "Full screen (16:9)") : L("4:3 a scala intera", "4:3 integer scale");
+    case 4: return v == ASPECT_43 ? "4:3" : v == ASPECT_FULL ? L("Schermo intero (16:9)", "Full screen (16:9)")
+                 : v == ASPECT_WIDE ? L("16:9 panoramico (solo GPU)", "16:9 widescreen (GPU only)") : L("4:3 a scala intera", "4:3 integer scale");
     case 5: return v ? L("Morbido (bilineare)", "Smooth (bilinear)") : L("Nitido (pixel)", "Sharp (pixels)");
     case 6: return v ? L("Completo (come la console)", "Full (like the console)") : L("Veloce (senza filtri)", "Fast (no filters)");
     case 7: case 8: case 9: case 10: return v ? L("Sì", "On") : "No";
     case 11: return v == PADMAP_STANDARD ? L("Standard", "Standard") : L("Tasti C anche su Triangolo/Cerchio", "C buttons also on Triangle/Circle");
+    case 12: return v ? L("Software (come l'N64)", "Software (like the N64)") : L("GPU del PS3 (come la 360)", "PS3 GPU (like the 360)");
+    case 13: return v == 0 ? "320x240" : v == 1 ? "640x480" : "960x720";
+    case 14: return v == 0 ? L("3 punti (come l'N64)", "3-point (like the N64)") : v == 1 ? L("Bilineare", "Bilinear") : L("Nitido", "Sharp");
+    case 15: return v ? L("Sì", "On") : "No";
+    case 16: {
+        static const char *it[9] = { "Nessuno", "Linee", "CRT", "CRT curvo", "LCD", "Linee leggere", "Vignetta", "Griglia RGB", "Punti" };
+        static const char *en[9] = { "None", "Scanlines", "CRT", "Curved CRT", "LCD", "Light scanlines", "Vignette", "Aperture grille", "Dot matrix" };
+        return g_lang ? en[v % 9] : it[v % 9];
+    }
     }
     return "";
 }
@@ -494,7 +504,7 @@ static void ui_settings(int inGame)
         { "CPU", "CPU", &g_cfg.cpu, 0, 1 },
         { "Cicli per istruzione", "Cycles per instruction", &g_cfg.cpi, 2, 4 },
         { "Salto fotogrammi", "Frame skip", &g_cfg.frameskip, -1, 3 },
-        { "Formato immagine", "Aspect ratio", &g_cfg.aspect, 0, 2 },
+        { "Formato immagine", "Aspect ratio", &g_cfg.aspect, 0, 3 },
         { "Filtro immagine", "Image filter", &g_cfg.smooth, 0, 1 },
         { "Uscita video N64", "N64 video output", &g_cfg.vi_full, 0, 1 },
         { "Audio", "Audio", &g_cfg.audio, 0, 1 },
@@ -502,6 +512,11 @@ static void ui_settings(int inGame)
         { "Mostra FPS", "Show FPS", &g_cfg.show_fps, 0, 1 },
         { "Vibrazione", "Rumble", &g_cfg.rumble, 0, 1 },
         { "Comandi", "Controls", &g_cfg.padmap, 0, 1 },
+        { "Renderer grafico", "Graphics renderer", &g_cfg.renderer, 0, 1 },
+        { "Risoluzione interna (GPU)", "Internal resolution (GPU)", &g_cfg.gpu_res, 0, 2 },
+        { "Filtro texture (GPU)", "Texture filter (GPU)", &g_cfg.tex_filter, 0, 2 },
+        { "Bordi ammorbiditi FXAA (GPU)", "FXAA edge smoothing (GPU)", &g_cfg.fxaa, 0, 1 },
+        { "Effetto schermo (GPU)", "Screen effect (GPU)", &g_cfg.screen_fx, 0, 8 },
     };
     const char *desc[] = {
         L("Lingua dell'interfaccia.", "Interface language."),
@@ -510,7 +525,8 @@ static void ui_settings(int inGame)
         L("Valori più alti fanno girare meno istruzioni N64 al secondo: più velocità, ma qualche gioco può rallentare o comportarsi diversamente. Vale dalla prossima partita.",
           "Higher values run fewer N64 instructions per second: faster, but some games may slow down or behave differently. Applies from the next game."),
         L("Salta il disegno di alcuni fotogrammi quando l'emulazione è in ritardo.", "Skips drawing some frames when the emulation falls behind."),
-        L("4:3 è il formato originale.", "4:3 is the original shape."),
+        L("4:3 è il formato originale. 16:9 panoramico (solo GPU) allarga il 3D senza deformarlo, come sulla 360.",
+          "4:3 is the original shape. 16:9 widescreen (GPU only) widens the 3D without stretching it, as on the 360."),
         L("Filtro della GPU del PS3 per ingrandire l'immagine.", "PS3 GPU filter used to enlarge the picture."),
         L("Completo applica anti-aliasing e dither come l'N64; Veloce mostra direttamente l'immagine (più leggero).",
           "Full applies anti-aliasing and dither like the N64; Fast shows the picture directly (lighter)."),
@@ -521,6 +537,12 @@ static void ui_settings(int inGame)
         L("Rumble Pak: il controller vibra nei giochi che lo supportano.", "Rumble Pak: the controller vibrates in games that support it."),
         L("Standard: Croce A, Quadrato B, L2/R2 Z, levetta destra tasti C. L'altra aggiunge i tasti C su Triangolo (su), Cerchio (destra), L3/R3.",
           "Standard: Cross A, Square B, L2/R2 Z, right stick C buttons. The other adds C buttons on Triangle (up), Circle (right), L3/R3."),
+        L("GPU: il renderer di LAIKA 64 per Xbox 360 portato sull'RSX (veloce). Software: l'RDP disegnato dal processore (preciso ma lento). Vale dalla prossima partita.",
+          "GPU: the LAIKA 64 Xbox 360 renderer ported to the RSX (fast). Software: the RDP drawn by the processor (accurate but slow). Applies from the next game."),
+        L("Quanti pixel disegna la GPU: più alta = immagine più definita, ma più lavoro per l'RSX.", "How many pixels the GPU draws: higher = sharper picture, more work for the RSX."),
+        L("Come vengono filtrate le texture dei giochi.", "How the games' textures are filtered."),
+        L("Ammorbidisce i bordi dei poligoni (al posto dell'anti-aliasing dell'N64).", "Smooths polygon edges (instead of the N64's anti-aliasing)."),
+        L("Effetti dello schermo della versione 360: linee di scansione, tubo catodico, LCD...", "The 360 version's screen effects: scanlines, CRT tube, LCD..."),
     };
     const int n = (int)(sizeof(s) / sizeof(s[0]));
     int sel = 0, scroll = 0, visible = 10;
