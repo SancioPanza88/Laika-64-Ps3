@@ -1,5 +1,12 @@
 // LAIKA 64 - cheats (see h64_cheat.h).
 
+#if !defined(_MSC_VER)
+// PS3 / gcc: equivalenti POSIX delle funzioni di MSVC
+#include <stdio.h>
+#include <strings.h>
+#define _snprintf snprintf
+#define _strnicmp strncasecmp
+#endif
 #include "h64_cheat.h"
 
 #include <stdio.h>
