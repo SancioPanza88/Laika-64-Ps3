@@ -38,6 +38,7 @@
 static FILE *s_log;
 static char s_cpuStatus[200] = "";
 static void *s_execMem;
+static u32 s_execSize = JIT_BYTES;
 static int s_execTried;
 static const char *s_execWhy = "";
 static int s_jitCrashed;
@@ -699,10 +700,10 @@ int emu_run(const char *path, char *err, size_t errLen)
     if (g_cfg.cpu == CPU_AUTO && !s_jitCrashed) {
         if (!s_execTried) {
             s_execTried = 1;
-            if (plat_exec_alloc(JIT_BYTES, &s_execMem, &s_execWhy) != 0) s_execMem = NULL;
+            if (plat_exec_alloc(&s_execSize, &s_execMem, &s_execWhy) != 0) s_execMem = NULL;
             H64_INFO("[ps3] executable memory: %s", s_execWhy);
         }
-        if (s_execMem && h64_jit_init(sys, s_execMem, JIT_BYTES, plat_flush_icache) == 0) {
+        if (s_execMem && h64_jit_init(sys, s_execMem, s_execSize, plat_flush_icache) == 0) {
             useJit = 1;
             sys->jit->fastFpu = 1;
             sys->cpu.fpuNoTraps = 1;

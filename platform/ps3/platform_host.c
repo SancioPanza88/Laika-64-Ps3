@@ -414,7 +414,7 @@ const char *plat_hdd_root(void) { return hdd_dir; }
 const char *plat_usb_root(int i) { return usb_dir[CLAMP(i, 0, 7)]; }
 int plat_usb_count(void) { return 8; }
 
-int plat_exec_alloc(uint32_t size, void **mem, const char **why)
+int plat_exec_alloc(uint32_t *size, void **mem, const char **why)
 {
     (void)size;
     *mem = NULL;

@@ -712,7 +712,9 @@ int plat_usb_count(void) { return 8; }
 #define PS3MAPI_OPCODE_PROC_PAGE_FREE 0x0034
 
 static u64 exec_table[2];
+static u32 exec_size;
 static int exec_ok;
+static char exec_why[160];
 
 static s32 ps3mapi_core_version(void)
 {
@@ -732,28 +734,41 @@ static s32 ps3mapi_page_free(u32 pid, u64 flags, u64 *table)
     return_to_user_prog(s32);
 }
 
-int plat_exec_alloc(uint32_t size, void **mem, const char **why)
+int plat_exec_alloc(uint32_t *size, void **mem, const char **why)
 {
-    static const u64 page_sizes[] = { 0x400 /* 1 MB */, 0x200 /* 64 KB */, 0x100 /* 4 KB */ };
+    /* dimensioni delle pagine per PS3MAPI: 0x100 = 4 KB, 0x200 = 64 KB, 0x400 = 1 MB */
+    static const u64 page_sizes[] = { 0x400, 0x200, 0x100 };
+    u32 want = *size;
     *mem = NULL;
-    if (exec_ok) { *mem = (void *)(uintptr_t)exec_table[0]; *why = "ok"; return 0; }
+    *why = exec_why;
+    if (exec_ok) { *mem = (void *)(uintptr_t)exec_table[0]; *size = exec_size; return 0; }
     s32 ver = ps3mapi_core_version();
     /* senza Cobra/HEN la syscall 8 non risponde come PS3MAPI */
-    if (ver < 0x0120 || ver > 0x0FFF) { *why = "PS3MAPI assente (serve CFW con Cobra o PS3HEN)"; return -1; }
+    if (ver < 0x0120 || ver > 0x0FFF) {
+        str_printf(exec_why, sizeof(exec_why), "PS3MAPI assente (risposta %08X): serve un CFW con Cobra o PS3HEN", (u32)ver);
+        return -1;
+    }
     u32 pid = (u32)sysProcessGetPid();
-    for (int i = 0; i < 3; i++) {
-        u64 table[2] = { 0, 0 };
-        s32 r = ps3mapi_page_allocate(pid, size, page_sizes[i], 0x2F, 1, table);
-        if (r == 0 && table[0]) {
-            exec_table[0] = table[0];
-            exec_table[1] = table[1];
-            exec_ok = 1;
-            *mem = (void *)(uintptr_t)table[0];
-            *why = "ok";
-            return 0;
+    s32 last = 0;
+    for (u32 sz = want; sz >= (2u << 20); sz /= 2) {
+        for (int i = 0; i < 3; i++) {
+            u64 table[2] = { 0, 0 };
+            s32 r = ps3mapi_page_allocate(pid, sz, page_sizes[i], 0x2F, 1, table);
+            if (r == 0 && table[0]) {
+                exec_table[0] = table[0];
+                exec_table[1] = table[1];
+                exec_size = sz;
+                exec_ok = 1;
+                *mem = (void *)(uintptr_t)table[0];
+                *size = sz;
+                str_printf(exec_why, sizeof(exec_why), "PS3MAPI %X: %u MB eseguibili a %08X (pagine %s)", (u32)ver, sz >> 20,
+                           (u32)table[0], i == 0 ? "1 MB" : i == 1 ? "64 KB" : "4 KB");
+                return 0;
+            }
+            last = r;
         }
     }
-    *why = "PS3MAPI non ha concesso memoria eseguibile";
+    str_printf(exec_why, sizeof(exec_why), "PS3MAPI %X non ha concesso memoria eseguibile (errore %08X)", (u32)ver, (u32)last);
     return -1;
 }
 

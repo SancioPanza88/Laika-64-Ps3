@@ -121,8 +121,8 @@ const char *plat_usb_root(int index); /* /dev_usb000 ... */
 int plat_usb_count(void);
 
 /* ---- Memoria eseguibile per il ricompilatore (solo CFW/HEN con PS3MAPI) ---- */
-/* 0 ok; *why descrive l'esito per il registro */
-int plat_exec_alloc(uint32_t size, void **mem, const char **why);
+/* *size: richiesta in ingresso, ottenuta in uscita (si prova anche con meno). 0 ok; *why descrive l'esito */
+int plat_exec_alloc(uint32_t *size, void **mem, const char **why);
 void plat_exec_free(void);
 void plat_flush_icache(void *addr, uint32_t len);
 
