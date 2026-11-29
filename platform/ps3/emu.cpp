@@ -25,6 +25,8 @@
 #include "common/h64_endian.h"
 #include "common/h64_version.h"
 #include "dynarec/h64_jit.h"
+#include "xenos/h64_xenos.h"
+#include "d3d9ps3.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -618,6 +620,140 @@ static void fill_pause_info(Session *s, pause_info_t *pi)
     }
 }
 
+// ---------------------------------------------------------------- renderer GPU (quello della 360)
+
+static IDirect3DDevice9 *s_dev;
+static int s_devTried;
+
+// Scritte sopra al gioco (velocità, messaggi): una piccola texture disegnata sul back buffer
+struct Osd
+{
+    IDirect3DTexture9 *tex;
+    IDirect3DPixelShader9 *ps;
+    IDirect3DVertexShader9 *vs;
+    IDirect3DVertexDeclaration9 *decl;
+    char shown[2][96];
+    int w[2];
+};
+static Osd s_osd;
+#define OSD_W 512
+#define OSD_H 48
+
+struct OsdVtx { float x, y, z, w, c[4], u0, v0, u1, v1; };
+
+static void osd_render_line(int slot, const char *text)
+{
+    D3DLOCKED_RECT lr;
+    static uint32_t px[OSD_W * OSD_H];
+    if (!strcmp(s_osd.shown[slot], text)) return;
+    str_copy(s_osd.shown[slot], text, sizeof(s_osd.shown[slot]));
+    fb_t fb;
+    fb.w = OSD_W;
+    fb.h = OSD_H;
+    fb.px = px;
+    fb_t *prev = gfx_target();
+    gfx_begin(&fb);
+    for (int i = 0; i < OSD_W * OSD_H; i++) px[i] = 0x101012;
+    int tw = gfx_text_w(FONT_MEDIUM, text) + 24;
+    if (tw > OSD_W) tw = OSD_W;
+    gfx_text(FONT_MEDIUM, 12, 10, text, 0xF2F2F4, 255);
+    if (prev) gfx_begin(prev);
+    s_osd.w[slot] = tw;
+    if (!s_osd.tex || FAILED(s_osd.tex->LockRect(0, &lr, NULL, 0))) return;
+    for (int y = 0; y < OSD_H / 2; y++) {
+        uint32_t *row = (uint32_t *)((u8 *)lr.pBits + (slot * (OSD_H / 2) + y) * lr.Pitch);
+        const uint32_t *src = px + (y + 6) * OSD_W;
+        for (int x = 0; x < OSD_W; x++) row[x] = (x < tw ? 0xC8000000u : 0) | (src[x] & 0xFFFFFF);
+    }
+    s_osd.tex->UnlockRect(0);
+}
+
+static void osd_draw(IDirect3DDevice9 *dev, int slot, float x, float y)
+{
+    IDirect3DSurface9 *bb = NULL;
+    dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &bb);
+    float W = (float)(bb ? bb->width : 1280), H = (float)(bb ? bb->height : 720);
+    float sx = W / 1280.0f, sy = H / 720.0f;
+    float w = (float)s_osd.w[slot], h = OSD_H / 2.0f;
+    float u1 = w / OSD_W, v0 = slot * 0.5f, v1 = v0 + 0.5f;
+    OsdVtx q[4];
+    for (int i = 0; i < 4; i++) {
+        q[i].x = (x + ((i & 1) ? w : 0)) * sx;
+        q[i].y = (y + ((i & 2) ? h : 0)) * sy;
+        q[i].z = 0;
+        q[i].w = 1;
+        q[i].c[0] = q[i].c[1] = q[i].c[2] = q[i].c[3] = 1.0f;
+        q[i].u0 = (i & 1) ? u1 : 0.0f;
+        q[i].v0 = (i & 2) ? v1 : v0;
+        q[i].u1 = q[i].v1 = 0;
+    }
+    float c0[4] = { 2.0f / W, -2.0f / H, 0, 0 };
+    dev->SetVertexShaderConstantF(0, c0, 1);
+    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(OsdVtx));
+}
+
+static char s_fpsText[64];
+
+static void osd_overlay(void *user, IDirect3DDevice9 *dev)
+{
+    (void)user;
+    const char *toast = ui_toast_text(plat_ticks_ms());
+    int fps = g_cfg.show_fps && s_fpsText[0];
+    if (!fps && !toast) return;
+    if (!s_osd.tex) {
+        static const D3DVERTEXELEMENT9 decl[] = {
+            { 0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0 },
+            { 0, 16, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0 },
+            { 0, 32, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0 },
+            D3DDECL_END()
+        };
+        if (FAILED(dev->CreateTexture(OSD_W, OSD_H, 1, 0, D3DFMT_LIN_A8R8G8B8, D3DPOOL_DEFAULT, &s_osd.tex, NULL))) s_osd.tex = NULL;
+        s_osd.ps = d3dps3_pixel_shader(dev, PS3PS_COPY, 0);
+        s_osd.vs = d3dps3_vertex_shader(dev);
+        dev->CreateVertexDeclaration(decl, &s_osd.decl);
+        s_osd.shown[0][0] = s_osd.shown[1][0] = 1;   // da disegnare
+        if (!s_osd.tex || !s_osd.ps || !s_osd.vs) return;
+    }
+    if (fps) osd_render_line(0, s_fpsText);
+    if (toast) osd_render_line(1, toast);
+    dev->SetVertexDeclaration(s_osd.decl);
+    dev->SetVertexShader(s_osd.vs);
+    dev->SetPixelShader(s_osd.ps);
+    dev->SetTexture(0, s_osd.tex);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    dev->SetRenderState(D3DRS_ZENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    if (fps) osd_draw(dev, 0, 24, 20);
+    if (toast) osd_draw(dev, 1, 1280 - 24 - (float)s_osd.w[1], 20);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+}
+
+static void gpu_options(H64Renderer *r)
+{
+    static const unsigned res[3][2] = { { 320, 240 }, { 640, 480 }, { 960, 720 } };
+    H64XenosOptions o;
+    memset(&o, 0, sizeof(o));
+    o.resW = res[g_cfg.gpu_res][0];
+    o.resH = res[g_cfg.gpu_res][1];
+    o.texFilter = g_cfg.tex_filter;
+    o.smooth = g_cfg.fxaa;
+    o.screen = g_cfg.screen_fx;
+    o.aspect = g_cfg.aspect == ASPECT_WIDE ? 1 : g_cfg.aspect == ASPECT_FULL ? 2 : 0;
+    o.brightPower = 1.0f;
+    o.vsync = 1;
+    o.hiTex = 1;
+    o.zoom = 100;
+    h64_xenos_set_options(r, &o);
+}
+
 // ---------------------------------------------------------------- misure
 
 static u64 prof_clock(void) { return plat_ticks_us(); }
@@ -734,14 +870,32 @@ int emu_run(const char *path, char *err, size_t errLen)
     sys->padHook = pad_hook;
     sys->aiSink = ai_sink;
     sys->aiUser = NULL;
-    workers_attach(sys);
+    H64Renderer *gpu = NULL;
+    if (g_cfg.renderer == 0) {
+        if (!s_dev && !s_devTried) {
+            s_devTried = 1;
+            s_dev = d3dps3_create_device();
+            H64_INFO("[ps3] GPU device: %s", s_dev ? "ok" : "not available");
+        }
+        if (s_dev) gpu = h64_xenos_create(sys, s_dev);
+        if (gpu) {
+            d3dps3_refresh_backbuffer(s_dev);
+            sys->renderer = gpu;
+            gpu_options(gpu);
+            h64_xenos_set_overlay(gpu, osd_overlay, NULL);
+            H64_INFO("[ps3] renderer: GPU (LAIKA 64 Xenos renderer on the RSX)");
+        } else {
+            H64_WARN("[ps3] GPU renderer not available: software RDP");
+        }
+    }
+    if (!gpu) workers_attach(sys);
     memset(&s_ac, 0, sizeof(s_ac));
     s_mute = 0;
     s_inputBlocked = 0;
     if (g_cfg.audio) plat_audio_open();
 
     S.rgb = (u8 *)malloc(640 * 576 * 3);
-    S.lastFrame.resize(GAME_MAX_W * GAME_MAX_H);
+    S.lastFrame.resize(1376 * 848);   // anche il fotogramma del renderer GPU (fino alla sua risoluzione interna)
     if (!S.rgb) {
         workers_detach(sys);
         h64_system_free(sys);
@@ -813,6 +967,17 @@ int emu_run(const char *path, char *err, size_t errLen)
         if (openMenu) {
             h64_hle_async_wait(sys);
             store_saves(&S);
+            if (gpu) {
+                int gw = 0, gh = 0;
+                u8 *px = h64_xenos_grab_frame(gpu, &gw, &gh);
+                if (px && gw > 0 && gh > 0 && (size_t)(gw * gh) <= S.lastFrame.size()) {
+                    for (int i = 0; i < gw * gh; i++)
+                        S.lastFrame[i] = ((u32)px[i * 4] << 16) | ((u32)px[i * 4 + 1] << 8) | px[i * 4 + 2];
+                    S.lastW = gw;
+                    S.lastH = gh;
+                }
+                s_dev->BlockUntilIdle();
+            }
             plat_game_end();
             plat_audio_clear();
             pause_info_t pi;
@@ -851,6 +1016,10 @@ int emu_run(const char *path, char *err, size_t errLen)
             if (g_cfg.audio) plat_audio_open();
             plat_buttons();
             assign_ports(sys);
+            if (gpu) {
+                gpu_options(gpu);
+                d3dps3_refresh_backbuffer(s_dev);
+            }
             plat_game_begin();
             prevButtons = plat_buttons();
             next = plat_ticks_us();
@@ -886,7 +1055,15 @@ int emu_run(const char *path, char *err, size_t errLen)
             plat_pad_rumble(s_padPort[i], on);
         }
 
-        if (render) {
+        if (render && gpu) {
+            u64 tPr = plat_ticks_us();
+            str_copy(s_fpsText, fpsText, sizeof(s_fpsText));
+            h64_xenos_present(gpu);
+            perf.present += plat_ticks_us() - tPr;
+            perf.drawn++;
+            fpsDrawn++;
+            skipped = 0;
+        } else if (render) {
             int w = 0, h = 0;
             h64_hle_async_wait(sys);
             u64 tVi = plat_ticks_us();
@@ -953,6 +1130,16 @@ int emu_run(const char *path, char *err, size_t errLen)
     for (int i = 0; i < 4; i++) if (s_padPort[i] >= 0) plat_pad_rumble(s_padPort[i], 0);
     plat_audio_close();
     workers_detach(sys);
+    if (gpu) {
+        s_dev->BlockUntilIdle();
+        h64_xenos_free(gpu);
+        sys->renderer = NULL;
+        if (s_osd.tex) { s_osd.tex->Release(); s_osd.tex = NULL; }
+        if (s_osd.ps) { s_osd.ps->Release(); s_osd.ps = NULL; }
+        if (s_osd.vs) { s_osd.vs->Release(); s_osd.vs = NULL; }
+        if (s_osd.decl) { s_osd.decl->Release(); s_osd.decl = NULL; }
+        d3dps3_refresh_backbuffer(s_dev);
+    }
     h64_system_free(sys);
     free(sys);
     free(S.rgb);

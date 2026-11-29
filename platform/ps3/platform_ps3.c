@@ -30,7 +30,8 @@
 
 #define APP_ID "LAIK00064"
 #define CB_SIZE 0x100000
-#define HOST_SIZE (16 * 1024 * 1024)
+#define HOST_SIZE (64 * 1024 * 1024)
+#define HEAP_START (8 * 1024 * 1024)   /* da qui: memoria principale per il renderer GPU */
 #define GAME_BUF_OFFSET (2 * 1024 * 1024)
 #define GAME_BUF_BYTES (GAME_MAX_W * GAME_MAX_H * 4)
 #define LABEL_INDEX 255
@@ -248,6 +249,101 @@ void plat_game_present(int w, int h, int x, int y, int dw, int dh, int smooth, i
 void plat_game_end(void)
 {
     wait_rsx_idle();
+}
+
+/* ---------------- RSX per il renderer GPU ---------------- */
+
+void *plat_rsx_context(void) { return ctx; }
+
+void plat_rsx_back(uint32_t *offset, uint32_t *pitch, int *w, int *h, void **cpu)
+{
+    *offset = rsx_off[cur_buf];
+    *pitch = disp_w * 4;
+    *w = disp_w;
+    *h = disp_h;
+    *cpu = rsx_buf[cur_buf];
+}
+
+void plat_rsx_flip(void)
+{
+    sysUtilCheckCallback();
+    wait_flip();
+    do_flip(cur_buf);
+    cur_buf ^= 1;
+}
+
+/* allocatore semplice (primo blocco libero) per la memoria principale mappata dalla GPU */
+typedef struct heap_blk { u32 start, size; int used; struct heap_blk *next; } heap_blk;
+static heap_blk *heap;
+
+static void heap_init(void)
+{
+    heap = (heap_blk *)malloc(sizeof(heap_blk));
+    heap->start = HEAP_START;
+    heap->size = HOST_SIZE - HEAP_START;
+    heap->used = 0;
+    heap->next = NULL;
+}
+
+void *plat_rsx_main_alloc(uint32_t size, uint32_t align, uint32_t *offset)
+{
+    if (!heap) heap_init();
+    if (align < 128) align = 128;
+    size = (size + 127) & ~127u;
+    for (heap_blk *b = heap; b; b = b->next) {
+        if (b->used) continue;
+        u32 a = (b->start + align - 1) & ~(align - 1);
+        if (a + size > b->start + b->size) continue;
+        if (a > b->start) {
+            /* il pezzo prima dell'allineamento resta libero in b; si usa il blocco nuovo */
+            heap_blk *nb = (heap_blk *)malloc(sizeof(heap_blk));
+            nb->start = a;
+            nb->size = b->start + b->size - a;
+            nb->used = 0;
+            nb->next = b->next;
+            b->size = a - b->start;
+            b->next = nb;
+            b = nb;
+        }
+        if (b->size > size) {
+            heap_blk *rest = (heap_blk *)malloc(sizeof(heap_blk));
+            rest->start = b->start + size;
+            rest->size = b->size - size;
+            rest->used = 0;
+            rest->next = b->next;
+            b->next = rest;
+            b->size = size;
+        }
+        b->used = 1;
+        void *p = (u8 *)host_addr + b->start;
+        rsxAddressToOffset(p, offset);
+        return p;
+    }
+    return NULL;
+}
+
+void plat_rsx_main_free(void *p)
+{
+    if (!p || !heap) return;
+    u32 start = (u32)((u8 *)p - (u8 *)host_addr);
+    for (heap_blk *b = heap; b; b = b->next) {
+        if (b->start != start || !b->used) continue;
+        b->used = 0;
+        /* unisce i blocchi liberi vicini */
+        for (heap_blk *c = heap; c; c = c->next)
+            while (!c->used && c->next && !c->next->used && c->start + c->size == c->next->start) {
+                heap_blk *n = c->next;
+                c->size += n->size;
+                c->next = n->next;
+                free(n);
+            }
+        return;
+    }
+}
+
+int plat_rsx_is_main(const void *p)
+{
+    return (const u8 *)p >= (const u8 *)host_addr && (const u8 *)p < (const u8 *)host_addr + HOST_SIZE;
 }
 
 /* ---------------- controller ---------------- */

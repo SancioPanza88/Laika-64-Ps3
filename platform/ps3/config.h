@@ -7,7 +7,7 @@ extern "C" {
 #endif
 
 enum { CPU_AUTO = 0, CPU_INTERP = 1 };
-enum { ASPECT_43 = 0, ASPECT_FULL = 1, ASPECT_INTEGER = 2 };
+enum { ASPECT_43 = 0, ASPECT_FULL = 1, ASPECT_INTEGER = 2, ASPECT_WIDE = 3 };
 enum { PADMAP_STANDARD = 0, PADMAP_CBUTTONS = 1 };
 
 typedef struct {
@@ -23,6 +23,11 @@ typedef struct {
     int show_fps;
     int rumble;
     int padmap;
+    int renderer;      /* 0 GPU (renderer della 360 sull'RSX), 1 software */
+    int gpu_res;       /* risoluzione interna GPU: 0 320x240, 1 640x480, 2 960x720 */
+    int tex_filter;    /* 0 filtro a 3 punti dell'N64, 1 bilineare, 2 nitido */
+    int fxaa;          /* bordi ammorbiditi (FXAA) */
+    int screen_fx;     /* effetto schermo: 0 nessuno, 1 linee, 2 CRT, 3 CRT curvo, 4 LCD, 5 linee leggere, 6 vignetta, 7 griglia, 8 punti */
     int last_index;    /* ultima ROM selezionata */
     char last_rom[512];
 } config_t;

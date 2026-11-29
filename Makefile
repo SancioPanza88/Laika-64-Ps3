@@ -15,9 +15,9 @@ TARGET		:=	LAIKA64-PS3
 BUILD		:=	build
 SOURCES		:=	core/cart core/cheat core/common core/dynarec core/hle core/memory core/pif core/r4300 \
 			core/rdp core/rsp core/savestate core/scheduler core/system core/vi \
-			third_party/zlib platform/ps3
+			third_party/zlib platform/ps3 platform/ps3/compat render/xenos
 DATA		:=
-INCLUDES	:=	core render platform/ps3 third_party/zlib
+INCLUDES	:=	core render platform/ps3 platform/ps3/compat third_party/zlib
 PKGFILES	:=	$(CURDIR)/pkgfiles
 
 TITLE		:=	LAIKA 64 - Nintendo 64 emulator
@@ -36,7 +36,7 @@ BUILD_ID	?=	local
 # -fwrapv (il RDP software usa l'aritmetica con segno che si avvolge), -ffp-contract=off
 # (niente FMA: la geometria HLE dà gli stessi risultati su ogni host).
 COMMON		=	-O2 -mcpu=cell $(MACHDEP) $(INCLUDE) -fno-strict-aliasing -frounding-math -fwrapv -ffp-contract=off \
-			-DH64_PS3 -DZ_SOLO -DH64_VERSION=$(H64VER) -DLAIKA_PS3_VERSION=\"$(PORTVER)\" -DLAIKA_BUILD=\"$(BUILD_ID)\"
+			-DH64_PS3 -DH64_D3D_COMPAT -DZ_SOLO -DH64_VERSION=$(H64VER) -DLAIKA_PS3_VERSION=\"$(PORTVER)\" -DLAIKA_BUILD=\"$(BUILD_ID)\"
 CFLAGS		=	$(COMMON) -std=gnu99 -Wall -Wno-unused-function
 CXXFLAGS	=	$(COMMON) -std=gnu++11 -Wall -Wno-unused-parameter -Wno-unused-function -Wno-sign-compare
 LDFLAGS		=	$(MACHDEP) -Wl,-Map,$(notdir $@).map

@@ -142,6 +142,10 @@ enum { D3DBLENDOP_ADD = 1, D3DBLENDOP_SUBTRACT = 2, D3DBLENDOP_REVSUBTRACT = 3, 
 enum { D3DCMP_NEVER = 1, D3DCMP_LESS = 2, D3DCMP_EQUAL = 3, D3DCMP_LESSEQUAL = 4, D3DCMP_GREATER = 5,
        D3DCMP_NOTEQUAL = 6, D3DCMP_GREATEREQUAL = 7, D3DCMP_ALWAYS = 8 };
 enum { D3DCULL_NONE = 1, D3DCULL_CW = 2, D3DCULL_CCW = 3 };
+#define D3DPRESENT_INTERVAL_DEFAULT 0x00000000L
+#define D3DPRESENT_INTERVAL_ONE 0x00000001L
+#define D3DPRESENT_INTERVAL_TWO 0x00000002L
+#define D3DPRESENT_INTERVAL_IMMEDIATE 0x80000000L
 #define D3DCOLORWRITEENABLE_RED 1
 #define D3DCOLORWRITEENABLE_GREEN 2
 #define D3DCOLORWRITEENABLE_BLUE 4
@@ -180,7 +184,8 @@ struct Ps3Resource
     DWORD usage;
     u8 *data;              // indirizzo per la CPU
     u32 offset;            // offset per la GPU
-    int mem;               // PS3MEM_*
+    int mem;               // PS3MEM_* (chi possiede la memoria)
+    int inMain;            // 1: memoria principale (GCM_LOCATION_CELL), 0: memoria video
     u32 lastFence;         // ultima fence di un comando che la usa
     void *staging;         // copia leggibile dalla CPU (LockRect READONLY di memoria video)
     Ps3Resource();
@@ -347,5 +352,7 @@ void d3dps3_gpu_free(void *p);
 UINT d3dps3_pitch(D3DFORMAT fmt, UINT w);
 // Statistiche per il registro
 void d3dps3_stats(char *out, size_t n);
+// Il back buffer è cambiato fuori dallo strato (l'interfaccia ha mostrato dei fotogrammi)
+void d3dps3_refresh_backbuffer(IDirect3DDevice9 *dev);
 
 #endif

@@ -129,6 +129,15 @@ void plat_flush_icache(void *addr, uint32_t len);
 /* Info di sistema */
 int plat_firmware(char *buf, size_t len);
 
+/* ---- RSX per il renderer GPU (solo PS3, vedi compat/d3d9rsx.cpp) ---- */
+void *plat_rsx_context(void);                     /* gcmContextData* */
+void plat_rsx_back(uint32_t *offset, uint32_t *pitch, int *w, int *h, void **cpu);
+void plat_rsx_flip(void);                         /* mostra il back buffer; il prossimo è l'altro */
+/* memoria principale vista dalla GPU (texture lette dalla CPU, anelli di vertici e programmi) */
+void *plat_rsx_main_alloc(uint32_t size, uint32_t align, uint32_t *offset);
+void plat_rsx_main_free(void *p);
+int plat_rsx_is_main(const void *p);
+
 #ifdef __cplusplus
 }
 #endif

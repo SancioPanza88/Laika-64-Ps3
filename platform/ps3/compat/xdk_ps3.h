@@ -83,10 +83,20 @@ static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = (LO
 
 // ---- barriere della memoria (intrinseci XDK)
 #if defined(__PPU__) || defined(__powerpc__) || defined(__powerpc64__)
+#ifndef __sync
 #define __sync() __asm__ __volatile__("sync" ::: "memory")
+#endif
+#ifndef __lwsync
 #define __lwsync() __asm__ __volatile__("lwsync" ::: "memory")
+#endif
+#ifndef __eieio
 #define __eieio() __asm__ __volatile__("eieio" ::: "memory")
+#endif
+#define __dcbf(off, base) __asm__ __volatile__("dcbf %0,%1" : : "b"((long)(off)), "r"(base) : "memory")
+#define __dcbst(off, base) __asm__ __volatile__("dcbst %0,%1" : : "b"((long)(off)), "r"(base) : "memory")
 #else
+#define __dcbf(off, base) ((void)(off), (void)(base))
+#define __dcbst(off, base) ((void)(off), (void)(base))
 #define __sync() __sync_synchronize()
 #define __lwsync() __sync_synchronize()
 #define __eieio() __sync_synchronize()

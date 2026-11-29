@@ -309,6 +309,7 @@ static Xenos *X(H64Renderer *r) { return (Xenos *)r; }
 // ---------------------------------------------------------------- shaders
 static int s_logCompiles;   // xenosdebug=18: every pixel shader compile is logged first
 
+#if !defined(H64_D3D_COMPAT)
 static IDirect3DPixelShader9 *compile_ps(IDirect3DDevice9 *dev, const char *src)
 {
     LPD3DXBUFFER code = NULL, err = NULL;
@@ -356,6 +357,17 @@ static IDirect3DVertexShader9 *compile_vs(IDirect3DDevice9 *dev, const char *src
     if (err) err->Release();
     return vs;
 }
+
+#else
+// PS3: niente compilatore HLSL; gli shader sono programmi Cg precompilati (platform/ps3/shaders),
+// riconosciuti dal sorgente che la 360 compilerebbe (compile_ps è più sotto, dopo i sorgenti).
+static IDirect3DPixelShader9 *compile_ps(IDirect3DDevice9 *dev, const char *src);
+static IDirect3DVertexShader9 *compile_vs(IDirect3DDevice9 *dev, const char *src)
+{
+    (void)src;
+    return d3dps3_vertex_shader(dev);
+}
+#endif
 
 // Vertex positions arrive in N64 pixels; c0 = (2 / fb width, -2 / fb height).
 // The RDP interpolates shade linearly in screen space, the GPU perspective-
@@ -428,6 +440,20 @@ static const char s_psFallbackSource[] =
 static const char s_psFillSource[] =
     "float4 fill : register(c0);\n"
     "float4 main(float4 col : COLOR0, float4 tc : TEXCOORD0) : COLOR { return fill; }\n";
+
+#if defined(H64_D3D_COMPAT)
+static IDirect3DPixelShader9 *compile_ps(IDirect3DDevice9 *dev, const char *src)
+{
+    int type = src == s_psCopySource ? PS3PS_COPY : src == s_psMixSource ? PS3PS_MIX : src == s_psSmoothSource ? PS3PS_SMOOTH :
+               src == s_psFallbackSource ? PS3PS_FALLBACK : src == s_psFillSource ? PS3PS_FILL : 0;
+    if (!type)
+    {
+        H64_ERROR("[xenos] PS3: shader not available as a precompiled program");
+        return NULL;
+    }
+    return d3dps3_pixel_shader(dev, type, 0);
+}
+#endif
 
 // Combiner inputs. Constants: c0 primitive, c1 environment, c2 fog colour,
 // c3 blend colour, c4 (prim LOD fraction, K4, K5, LOD fraction), c5 key centre, c6 key scale.
@@ -511,6 +537,84 @@ static const char s_ps3PointSource[] =
     "                           : c11 + (1.0 - f.x) * (c01 - c11) + (1.0 - f.y) * (c10 - c11);\n"
     "}\n";
 
+#if defined(H64_D3D_COMPAT)
+// PS3: lo stesso combiner di sopra, come pesi dello shader unico fp_comb.fcg (vedi lì l'ordine dei
+// candidati). Le tabelle rgb_a ... a_c della 360 dicono quale ingresso prende ogni selettore; qui
+// diventa un peso 1 su quel candidato. Nel secondo ciclo t0 e t1 si scambiano, come fa la 360.
+static void comb_weights(float k[][4], int base, const H64RdpCombiner *c, int second)
+{
+    int i;
+    float *w = &k[base][0];
+    u32 ra = c->rgbMulAdd & 15, rb = c->rgbMulSub & 15, rc = c->rgbMul & 31, rd = c->rgbAdd & 7;
+    u32 aa = c->aMulAdd & 7, ab = c->aMulSub & 7, ac = c->aMul & 7, ad = c->aAdd & 7;
+    for (i = 0; i < 18 * 4; i++) w[i] = 0.0f;
+    if (second)
+    {
+        // t0 <-> t1: candidati 1 e 2 (e t0.a / t1.a fra quelli di C RGB: 8 e 9)
+        if (ra == 1 || ra == 2) ra ^= 3;
+        if (rb == 1 || rb == 2) rb ^= 3;
+        if (rc == 1 || rc == 2) rc ^= 3;
+        else if (rc == 8) rc = 9;
+        else if (rc == 9) rc = 8;
+        if (rd == 1 || rd == 2) rd ^= 3;
+        if (aa == 1 || aa == 2) aa ^= 3;
+        if (ab == 1 || ab == 2) ab ^= 3;
+        if (ac == 1 || ac == 2) ac ^= 3;
+        if (ad == 1 || ad == 2) ad ^= 3;
+    }
+    if (ra < 8) w[0 * 4 + ra] = 1.0f;          // A: comb t0 t1 prim shade env 1 noise
+    if (rb < 8) w[2 * 4 + rb] = 1.0f;          // B: comb t0 t1 prim shade env keyc misc.y
+    if (rc < 16) w[4 * 4 + rc] = 1.0f;         // C: ... keys comb.a t0.a t1.a prim.a shade.a env.a misc.w misc.x misc.z
+    if (rd < 7) w[8 * 4 + rd] = 1.0f;          // D: comb t0 t1 prim shade env 1
+    w[10 * 4 + aa] = 1.0f;                     // alfa A, B, D: comb t0 t1 prim shade env 1 0
+    w[12 * 4 + ab] = 1.0f;
+    w[14 * 4 + ac] = 1.0f;                     // alfa C: misc.w t0 t1 prim shade env misc.x 0
+    w[16 * 4 + ad] = 1.0f;
+}
+
+static int comb_uses_t1(const float k[][4], int base)
+{
+    const float *w = &k[base][0];
+    return w[0 * 4 + 2] != 0 || w[2 * 4 + 2] != 0 || w[4 * 4 + 2] != 0 || w[4 * 4 + 9] != 0 || w[8 * 4 + 2] != 0 ||
+           w[10 * 4 + 2] != 0 || w[12 * 4 + 2] != 0 || w[14 * 4 + 2] != 0 || w[16 * 4 + 2] != 0;
+}
+
+static IDirect3DPixelShader9 *combiner_shader(Xenos *x, u32 flags)
+{
+    u64 key = (x->combineRaw & 0x00FFFFFFFFFFFFFFull) | ((u64)flags << 56);
+    std::map<u64, IDirect3DPixelShader9 *>::iterator it = x->shaders.find(key);
+    IDirect3DPixelShader9 *ps;
+    int variant;
+    if (it != x->shaders.end())
+    {
+        x->usesT1 = x->shaderT1[key];
+        return it->second;
+    }
+    variant = ((flags & KEY_3POINT) ? 1 : 0) | ((flags & KEY_DEPTH) ? 2 : 0) | ((flags & KEY_ADITHER) ? 4 : 0);
+    ps = d3dps3_pixel_shader(x->dev, PS3PS_COMB, variant);
+    if (ps)
+    {
+        comb_weights(ps->k, 0, &x->st->combiner[0], 0);
+        if (flags & KEY_TWO_CYCLE) comb_weights(ps->k, 18, &x->st->combiner[1], 1);
+        else
+        {
+            // un ciclo: il secondo lascia passare il risultato (D = comb, alfa D = comb.a)
+            memset(ps->k[18], 0, sizeof(float) * 4 * 18);
+            ps->k[18 + 8][0] = 1.0f;
+            ps->k[18 + 16][0] = 1.0f;
+        }
+        ps->k[36][0] = (flags & KEY_FOG) ? 1.0f : 0.0f;
+        ps->k[36][1] = (flags & KEY_BL_FOG) ? 1.0f : 0.0f;
+        ps->k[36][2] = (flags & KEY_BL_SHADEA) ? 1.0f : 0.0f;
+        ps->k[36][3] = 0.0f;
+    }
+    x->usesT1 = ps ? (comb_uses_t1(ps->k, 0) || ((flags & KEY_TWO_CYCLE) && comb_uses_t1(ps->k, 18))) : 1;
+    x->shaderT1[key] = x->usesT1;
+    x->shaders[key] = ps;
+    x->stats.shaderCompiles++;
+    return ps;
+}
+#else
 static IDirect3DPixelShader9 *combiner_shader(Xenos *x, u32 flags)
 {
     u64 key = (x->combineRaw & 0x00FFFFFFFFFFFFFFull) | ((u64)flags << 56);
@@ -595,6 +699,8 @@ static IDirect3DPixelShader9 *combiner_shader(Xenos *x, u32 flags)
     x->stats.shaderCompiles++;
     return ps;
 }
+
+#endif
 
 // ---------------------------------------------------------------- textures
 // A texture's memory and its pool slot: A8R8G8B8, or a pack's DXT blocks (TexEntry::dxt).
@@ -1328,7 +1434,12 @@ static IDirect3DTexture9 *lookup_texture(Xenos *x, u32 tileIndex, TexBinding *b)
                 {
                     const u8 *src = dxtBlocks + y * rowBytes;
                     u8 *dst = (u8 *)lr.pBits + y * lr.Pitch;
+#if defined(H64_D3D_COMPAT)
+                    memcpy(dst, src, rowBytes);   // l'RSX legge i blocchi DXT nell'ordine dei file (come i PC)
+                    (void)xx;
+#else
                     for (xx = 0; xx < rowBytes; xx += 2) { dst[xx] = src[xx + 1]; dst[xx + 1] = src[xx]; }
+#endif
                 }
                 e.tex->UnlockRect(0);
             }
@@ -1733,6 +1844,21 @@ static void draw_fullscreen(Xenos *x, IDirect3DTexture9 *tex, float u1, float v1
 //   vignette and rounded corners; 4 LCD: dark gaps between the N64 pixels.
 // Sampling is kept inside the drawn part (a column of the next frame bled in
 // at the right edge).
+#if defined(H64_D3D_COMPAT)
+// PS3: le varianti di fp_display.fcg sono precompilate (tools/gen_shaders.py): SMOOTH, filtro
+// (niente / sfocatura / nitidezza) e SCREEN; i CRT (2, 3) senza filtri, come sulla 360.
+static IDirect3DPixelShader9 *display_shader(Xenos *x)
+{
+    int crt = x->screen == 2 || x->screen == 3;
+    int smooth = crt ? 0 : x->smooth, sharpen = crt ? 0 : x->sharpen, blur = crt ? 0 : x->blur;
+    int key = (smooth ? 1 : 0) | (sharpen << 1) | (blur << 3) | (x->screen << 5);
+    int variant = (smooth ? 1 : 0) | ((blur ? 1 : sharpen ? 2 : 0) << 1) | (x->screen << 3);
+    std::map<int, IDirect3DPixelShader9 *>::iterator it = x->psDisplay.find(key);
+    if (it != x->psDisplay.end()) return it->second;
+    x->psDisplay[key] = d3dps3_pixel_shader(x->dev, PS3PS_DISPLAY, variant);
+    return x->psDisplay[key];
+}
+#else
 static IDirect3DPixelShader9 *display_shader(Xenos *x)
 {
     // The CRTs sample the picture itself, 6 times per pixel: smoothing,
@@ -1867,6 +1993,8 @@ static IDirect3DPixelShader9 *display_shader(Xenos *x)
     x->psDisplay[key] = compile_ps(x->dev, src.c_str());
     return x->psDisplay[key];
 }
+
+#endif
 
 // What the VI shows, as ParaLLEl-RDP's VI decodes its registers (as
 // core/vi/h64_vi.cpp): the part of the output (640 x 240 NTSC, 288 PAL; [0, 1]
