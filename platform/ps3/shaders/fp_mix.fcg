@@ -1,0 +1,5 @@
+// Anti-sfarfallio: media di due immagini (s_psMixSource)
+float4 main(float4 col : COLOR0, float4 tc : TEXCOORD0, uniform sampler2D s0 : TEXUNIT0, uniform sampler2D s1 : TEXUNIT1) : COLOR
+{
+    return (tex2D(s0, tc.xy) + tex2D(s1, tc.xy)) * 0.5;
+}

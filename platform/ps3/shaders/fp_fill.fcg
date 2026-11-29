@@ -1,0 +1,5 @@
+// Riempimento a tinta unita: c0 (s_psFillSource)
+float4 main(float4 col : COLOR0, float4 tc : TEXCOORD0, uniform float4 c0) : COLOR
+{
+    return c0;
+}

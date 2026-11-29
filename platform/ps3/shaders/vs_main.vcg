@@ -1,0 +1,18 @@
+// LAIKA 64 PS3 - vertex shader del renderer GPU (lo stesso di s_vsSource in render/xenos/h64_xenos.cpp).
+// Posizioni in pixel N64; c0 = (2 / larghezza, -2 / altezza). Il colore esce anche moltiplicato per w
+// con w accanto, così il combiner divide e ottiene il valore lineare sullo schermo (come l'RDP).
+void main(float4 pos : POSITION, float4 col : COLOR0, float4 tc : TEXCOORD0,
+          uniform float4 c0,
+          out float4 oPos : POSITION, out float4 oCol : COLOR0, out float4 oTc : TEXCOORD0,
+          out float4 oLcol : TEXCOORD1, out float4 oLw : TEXCOORD2)
+{
+    float w = pos.w;
+    float4 p = float4((pos.x * c0.x - 1.0) * w, (pos.y * c0.y + 1.0) * w, 0.0, w);
+    p.z = saturate(pos.z) * w;
+    float4 c = saturate(col);
+    oPos = p;
+    oCol = c;
+    oTc = tc;
+    oLcol = c * w;
+    oLw = float4(w, pos.z * w, p.z, 0.0);
+}

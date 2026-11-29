@@ -5,3 +5,4 @@ build/
 *.map
 /out/
 /host/
+/platform/ps3/gen/

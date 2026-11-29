@@ -1,0 +1,108 @@
+// LAIKA 64 PS3 - combiner dell'RDP in uno shader unico.
+// Sulla 360 combiner_shader() scrive e compila uno shader HLSL per ogni modo del combiner:
+// "comb = saturate((A - B) * C + D)" per ciclo, con A..D scelti fra gli ingressi dell'RDP.
+// Il PS3 non può compilare shader mentre gira, quindi qui le stesse formule usano dei pesi:
+// ogni ingresso A, B, C, D è una somma pesata dei candidati, con peso 1 su quello scelto
+// (k0..k35, calcolati dal renderer per ogni modo). Stessi ingressi e stesso ordine della 360.
+// Varianti: POINT3 (filtro a 3 punti dell'RDP), DEPTH (profondità scritta dallo shader), ADITHER.
+#ifndef POINT3
+#define POINT3 0
+#endif
+#ifndef DEPTH
+#define DEPTH 0
+#endif
+#ifndef ADITHER
+#define ADITHER 0
+#endif
+
+float4 tex3p(sampler2D s, float2 uv, float4 tsize)
+{
+    float2 p = uv * tsize.xy - 0.5;
+    float2 f = frac(p);
+    float2 b = (floor(p) + 0.5) * tsize.zw;
+    float4 c00 = tex2D(s, b);
+    float4 c10 = tex2D(s, b + float2(tsize.z, 0.0));
+    float4 c01 = tex2D(s, b + float2(0.0, tsize.w));
+    float4 c11 = tex2D(s, b + tsize.zw);
+    return (f.x + f.y < 1.0) ? c00 + f.x * (c10 - c00) + f.y * (c01 - c00)
+                             : c11 + (1.0 - f.x) * (c01 - c11) + (1.0 - f.y) * (c10 - c11);
+}
+
+// Un ciclo. Pesi RGB: A (a0,a1) su comb,t0,t1,prim,shade,env,1,noise; B (b0,b1) su comb,t0,t1,prim,shade,env,keyc,misc.y;
+// C (c0..c3) su comb,t0,t1,prim,shade,env,keys,comb.a,t0.a,t1.a,prim.a,shade.a,env.a,misc.w,misc.x,misc.z;
+// D (d0,d1) su comb,t0,t1,prim,shade,env,1. Alfa: A,B,D (aa,ab,ad: 2 ciascuno) su comb,t0,t1,prim,shade,env,1,0;
+// C (ac: 2) su misc.w,t0,t1,prim,shade,env,misc.x.
+float4 cycle(float4 comb, float4 t0, float4 t1, float4 prim, float4 shade, float4 env, float4 noise,
+             float4 keyc, float4 keys, float4 misc,
+             float4 a0, float4 a1, float4 b0, float4 b1, float4 cc0, float4 cc1, float4 cc2, float4 cc3,
+             float4 d0, float4 d1, float4 aa0, float4 aa1, float4 ab0, float4 ab1, float4 ac0, float4 ac1, float4 ad0, float4 ad1)
+{
+    float3 A = a0.x * comb.rgb + a0.y * t0.rgb + a0.z * t1.rgb + a0.w * prim.rgb
+             + a1.x * shade.rgb + a1.y * env.rgb + a1.zzz + a1.w * noise.rgb;
+    float3 B = b0.x * comb.rgb + b0.y * t0.rgb + b0.z * t1.rgb + b0.w * prim.rgb
+             + b1.x * shade.rgb + b1.y * env.rgb + b1.z * keyc.rgb + b1.w * misc.yyy;
+    float3 C = cc0.x * comb.rgb + cc0.y * t0.rgb + cc0.z * t1.rgb + cc0.w * prim.rgb
+             + cc1.x * shade.rgb + cc1.y * env.rgb + cc1.z * keys.rgb + cc1.w * comb.aaa
+             + cc2.x * t0.aaa + cc2.y * t1.aaa + cc2.z * prim.aaa + cc2.w * shade.aaa
+             + cc3.x * env.aaa + cc3.y * misc.www + cc3.z * misc.xxx + cc3.w * misc.zzz;
+    float3 D = d0.x * comb.rgb + d0.y * t0.rgb + d0.z * t1.rgb + d0.w * prim.rgb
+             + d1.x * shade.rgb + d1.y * env.rgb + d1.zzz;
+    float4 al0 = float4(comb.a, t0.a, t1.a, prim.a);
+    float4 al1 = float4(shade.a, env.a, 1.0, 0.0);
+    float Aa = dot(al0, aa0) + dot(al1, aa1);
+    float Ba = dot(al0, ab0) + dot(al1, ab1);
+    float Da = dot(al0, ad0) + dot(al1, ad1);
+    float Ca = dot(float4(misc.w, t0.a, t1.a, prim.a), ac0) + dot(float4(shade.a, env.a, misc.x, 0.0), ac1);
+    return float4(saturate((A - B) * C + D), saturate((Aa - Ba) * Ca + Da));
+}
+
+void main(float4 col : COLOR0, float4 tc : TEXCOORD0, float4 lcol : TEXCOORD1, float4 lw : TEXCOORD2,
+          float4 wpos : WPOS,
+          uniform sampler2D s0 : TEXUNIT0, uniform sampler2D s1 : TEXUNIT1,
+          uniform float4 c0, uniform float4 c1, uniform float4 c2, uniform float4 c4,
+          uniform float4 c5, uniform float4 c6, uniform float4 c7, uniform float4 c8, uniform float4 c9,
+          uniform float4 c10,
+          uniform float4 k0, uniform float4 k1, uniform float4 k2, uniform float4 k3, uniform float4 k4,
+          uniform float4 k5, uniform float4 k6, uniform float4 k7, uniform float4 k8, uniform float4 k9,
+          uniform float4 k10, uniform float4 k11, uniform float4 k12, uniform float4 k13, uniform float4 k14,
+          uniform float4 k15, uniform float4 k16, uniform float4 k17, uniform float4 k18, uniform float4 k19,
+          uniform float4 k20, uniform float4 k21, uniform float4 k22, uniform float4 k23, uniform float4 k24,
+          uniform float4 k25, uniform float4 k26, uniform float4 k27, uniform float4 k28, uniform float4 k29,
+          uniform float4 k30, uniform float4 k31, uniform float4 k32, uniform float4 k33, uniform float4 k34,
+          uniform float4 k35, uniform float4 k36,
+          out float4 oColor : COLOR
+#if DEPTH
+          , out float oDepth : DEPTH
+#endif
+          )
+{
+    // c0 prim, c1 env, c2 colore della nebbia, c4 misc, c5 centro chiave, c6 scala chiave, c7 zbias,
+    // c8/c9 dimensioni delle texture, c10 seme del rumore. k36 = (nebbia, P del blender = nebbia, alfa = shade.a, 0)
+    float4 prim = c0, env = c1, fogc = c2, misc = c4, keyc = c5, keys = c6;
+    float4 shade = saturate(lcol / lw.x);
+#if POINT3
+    float4 t0 = tex3p(s0, tc.xy, c8);
+    float4 t1 = tex3p(s1, tc.zw, c9);
+#else
+    float4 t0 = tex2D(s0, tc.xy);
+    float4 t1 = tex2D(s1, tc.zw);
+#endif
+    float4 noise = frac(sin(dot(wpos.xy, float2(12.9898, 78.233))) * 43758.5453).xxxx;
+    float4 comb = float4(0.0, 0.0, 0.0, 0.0);
+    comb = cycle(comb, t0, t1, prim, shade, env, noise, keyc, keys, misc,
+                 k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17);
+    comb = cycle(comb, t0, t1, prim, shade, env, noise, keyc, keys, misc,
+                 k18, k19, k20, k21, k22, k23, k24, k25, k26, k27, k28, k29, k30, k31, k32, k33, k34, k35);
+    comb.rgb = lerp(comb.rgb, fogc.rgb, shade.a * k36.x);
+    comb.rgb = lerp(comb.rgb, fogc.rgb, k36.y);
+    comb.a = lerp(comb.a, shade.a, k36.z);
+    float4 o = comb;
+#if ADITHER
+    clip(o.a - frac(sin(dot(wpos.xy + c10.xy, float2(12.9898, 78.233))) * 43758.5453) - 0.002);
+#endif
+#if DEPTH
+    float z = lw.y / lw.x;
+    oDepth = saturate(z + c7.x + c7.y * max(abs(ddx(z)), abs(ddy(z))));
+#endif
+    oColor = o;
+}

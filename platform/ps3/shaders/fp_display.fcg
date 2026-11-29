@@ -1,0 +1,134 @@
+// Passaggio di visualizzazione (display_shader di render/xenos/h64_xenos.cpp), varianti con
+// SMOOTH (0/1), BLUR (0/1), SHARPEN (0/1), SCREEN (0..8) definite al momento della compilazione.
+// c0 = (1/w, 1/h, w, h) della texture; c1 = (u, v della parte disegnata, pixel N64, righe N64);
+// c2 = (righe, potenza, 0, 0); c3 = (u0, v0, intensità nitidezza, intensità sfocatura); c4..c6 matrice colore.
+#ifndef SMOOTH
+#define SMOOTH 0
+#endif
+#ifndef BLUR
+#define BLUR 0
+#endif
+#ifndef SHARPEN
+#define SHARPEN 0
+#endif
+#ifndef SCREEN
+#define SCREEN 0
+#endif
+
+float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+
+float3 tap(sampler2D t0, float2 uv, float4 rcp, float4 prm, float4 prm3)
+{
+    return tex2D(t0, clamp(uv, prm3.xy + 0.5 * rcp.xy, prm.xy - 0.5 * rcp.xy)).rgb;
+}
+
+float3 base(sampler2D t0, float2 uv, float4 rcp, float4 prm, float4 prm3)
+{
+#if SMOOTH
+    uv = clamp(uv, prm3.xy + 0.5 * rcp.xy, prm.xy - 0.5 * rcp.xy);
+    float3 rgbM = tex2D(t0, uv).rgb;
+    float lNW = luma(tap(t0, uv + float2(-0.5, -0.5) * rcp.xy, rcp, prm, prm3));
+    float lNE = luma(tap(t0, uv + float2( 0.5, -0.5) * rcp.xy, rcp, prm, prm3));
+    float lSW = luma(tap(t0, uv + float2(-0.5,  0.5) * rcp.xy, rcp, prm, prm3));
+    float lSE = luma(tap(t0, uv + float2( 0.5,  0.5) * rcp.xy, rcp, prm, prm3));
+    float lM = luma(rgbM);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float2 dir = float2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float reduce = max((lNW + lNE + lSW + lSE) * (0.25 / 8.0), 1.0 / 128.0);
+    float rcpMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+    dir = clamp(dir * rcpMin, -8.0, 8.0) * rcp.xy;
+    float3 a = 0.5 * (tap(t0, uv + dir * (1.0 / 3.0 - 0.5), rcp, prm, prm3) + tap(t0, uv + dir * (2.0 / 3.0 - 0.5), rcp, prm, prm3));
+    float3 b = a * 0.5 + 0.25 * (tap(t0, uv - dir * 0.5, rcp, prm, prm3) + tap(t0, uv + dir * 0.5, rcp, prm, prm3));
+    float lB = luma(b);
+    return (lB < lMin || lB > lMax) ? a : b;
+#else
+    return tap(t0, uv, rcp, prm, prm3);
+#endif
+}
+
+float3 picture(sampler2D t0, float2 uv, float4 rcp, float4 prm, float4 prm3)
+{
+    float3 c = base(t0, uv, rcp, prm, prm3);
+#if BLUR
+    float2 d = (prm.xy - prm3.xy) / prm.zw * lerp(0.35, 1.8, prm3.w);
+    c = (4.0 * c + 2.0 * (tap(t0, uv + float2(d.x, 0.0), rcp, prm, prm3) + tap(t0, uv - float2(d.x, 0.0), rcp, prm, prm3) +
+                          tap(t0, uv + float2(0.0, d.y), rcp, prm, prm3) + tap(t0, uv - float2(0.0, d.y), rcp, prm, prm3))
+         + tap(t0, uv + d, rcp, prm, prm3) + tap(t0, uv - d, rcp, prm, prm3) + tap(t0, uv + float2(d.x, -d.y), rcp, prm, prm3) +
+         tap(t0, uv + float2(-d.x, d.y), rcp, prm, prm3)) / 16.0;
+#elif SHARPEN
+    float3 n = tap(t0, uv - float2(0.0, rcp.y), rcp, prm, prm3), so = tap(t0, uv + float2(0.0, rcp.y), rcp, prm, prm3);
+    float3 w = tap(t0, uv - float2(rcp.x, 0.0), rcp, prm, prm3), e = tap(t0, uv + float2(rcp.x, 0.0), rcp, prm, prm3);
+    float3 mn = min(c, min(min(n, so), min(w, e))), mx = max(c, max(max(n, so), max(w, e)));
+    float3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, 0.0001)));
+    float3 wt = amp * -lerp(0.04, 0.24, prm3.z);
+    c = saturate((c + wt * (n + so + w + e)) / (1.0 + 4.0 * wt));
+#endif
+    return c;
+}
+
+float4 main(float4 col : COLOR0, float4 tc : TEXCOORD0, float4 wpos : WPOS,
+            uniform sampler2D s0 : TEXUNIT0,
+            uniform float4 c0, uniform float4 c1, uniform float4 c2, uniform float4 c3,
+            uniform float4 c4, uniform float4 c5, uniform float4 c6) : COLOR
+{
+    float4 rcp = c0, prm = c1, prm2 = c2, prm3 = c3;
+    float2 n = (tc.xy - prm3.xy) / (prm.xy - prm3.xy);
+#if SCREEN == 3
+    float2 cc = n * 2.0 - 1.0;
+    cc *= 1.0 + float2(0.045, 0.06) * (cc.yx * cc.yx);
+    n = cc * 0.5 + 0.5;
+    float2 edge = saturate((0.5 - abs(n - 0.5)) * float2(80.0, 60.0));
+    if (edge.x * edge.y <= 0.0) return float4(0.0, 0.0, 0.0, 1.0);
+#endif
+    float2 uv = prm3.xy + n * (prm.xy - prm3.xy);
+#if SCREEN == 2 || SCREEN == 3
+    float lines = prm2.x;
+    float y = n.y * lines - 0.5;
+    float y0 = floor(y), f = y - y0;
+    float2 px = float2((prm.x - prm3.x) / prm.z * 0.5, 0.0);
+    float2 uA = float2(uv.x, prm3.y + (y0 + 0.5) / lines * (prm.y - prm3.y));
+    float2 uB = float2(uv.x, prm3.y + (y0 + 1.5) / lines * (prm.y - prm3.y));
+    float3 cA = 0.25 * (tap(s0, uA - px, rcp, prm, prm3) + tap(s0, uA + px, rcp, prm, prm3)) + 0.5 * tap(s0, uA, rcp, prm, prm3);
+    float3 cB = 0.25 * (tap(s0, uB - px, rcp, prm, prm3) + tap(s0, uB + px, rcp, prm, prm3)) + 0.5 * tap(s0, uB, rcp, prm, prm3);
+    float kA = lerp(18.0, 6.0, luma(cA)), kB = lerp(18.0, 6.0, luma(cB));
+    float3 c = cA * exp(-f * f * kA) + cB * exp(-(1.0 - f) * (1.0 - f) * kB);
+    float3 glow = 0.25 * (tap(s0, uv + float2(4.0, 0.0) * rcp.xy, rcp, prm, prm3) + tap(s0, uv - float2(4.0, 0.0) * rcp.xy, rcp, prm, prm3) +
+                          tap(s0, uv + float2(0.0, 4.0) * rcp.xy, rcp, prm, prm3) + tap(s0, uv - float2(0.0, 4.0) * rcp.xy, rcp, prm, prm3));
+    c = c * 1.3 + glow * 0.12;
+#if SCREEN == 3
+    float2 v = n * (1.0 - n);
+    c *= pow(saturate(v.x * v.y * 24.0), 0.18) * edge.x * edge.y;
+#endif
+#elif SCREEN == 1
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float d = frac(n.y * prm2.x) - 0.5;
+    c *= exp(-d * d * lerp(10.0, 4.0, luma(c))) * 1.3;
+#elif SCREEN == 5
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float d = frac(n.y * prm2.x) - 0.5;
+    c *= lerp(0.78, 1.08, exp(-d * d * 8.0));
+#elif SCREEN == 4
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float2 g = frac(n * prm.zw);
+    float2 gap = smoothstep(0.0, 0.18, g) * smoothstep(1.0, 0.82, g);
+    c *= lerp(0.55, 1.08, gap.x * gap.y);
+#elif SCREEN == 6
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float2 v = n * (1.0 - n);
+    c *= pow(saturate(v.x * v.y * 16.0), 0.35) * 1.05;
+#elif SCREEN == 7
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float k = frac(wpos.x / 3.0) * 3.0;
+    float3 mask = k < 1.0 ? float3(1.0, 0.7, 0.7) : (k < 2.0 ? float3(0.7, 1.0, 0.7) : float3(0.7, 0.7, 1.0));
+    c *= mask * 1.25;
+#elif SCREEN == 8
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+    float2 g = frac(n * prm.zw) - 0.5;
+    c *= lerp(0.35, 1.12, smoothstep(0.5, 0.32, length(g)));
+#else
+    float3 c = picture(s0, uv, rcp, prm, prm3);
+#endif
+    c = float3(dot(c, c4.xyz), dot(c, c5.xyz), dot(c, c6.xyz));
+    return float4(pow(saturate(c), prm2.yyy), 1.0);
+}

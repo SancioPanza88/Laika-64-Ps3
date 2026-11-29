@@ -1,0 +1,5 @@
+// Texture per colore (s_psFallbackSource)
+float4 main(float4 col : COLOR0, float4 tc : TEXCOORD0, uniform sampler2D s0 : TEXUNIT0) : COLOR
+{
+    return tex2D(s0, tc.xy) * col;
+}

@@ -47,6 +47,7 @@ LIBS		:=	-lstdc++ -lrsx -lgcm_sys -lio -laudio -lsysutil -lsysmodule -lrt -llv2 
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
 
+export TOPDIR	:=	$(CURDIR)
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir))
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
@@ -58,7 +59,8 @@ CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 CFILES		:=	$(filter-out platform_host.c,$(CFILES))
 
 export LD	:=	$(CXX)
-export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o)
+# shaders_gen.c: gli shader Cg compilati con cgcomp (tools/gen_shaders.py), generato dentro build/
+export OFILES	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) shaders_gen.o
 export INCLUDE	:=	$(foreach dir,$(INCLUDES), -I$(CURDIR)/$(dir)) \
 			$(LIBPSL1GHT_INC) -I$(CURDIR)/$(BUILD) -I$(PORTLIBS)/include
 export LIBPATHS	:=	$(LIBPSL1GHT_LIB) -L$(PORTLIBS)/lib
@@ -85,6 +87,10 @@ DEPENDS	:=	$(OFILES:.o=.d)
 
 $(OUTPUT).self: $(OUTPUT).elf
 $(OUTPUT).elf:	$(OFILES)
+
+shaders_gen.c: $(wildcard $(TOPDIR)/platform/ps3/shaders/*) $(TOPDIR)/tools/gen_shaders.py
+	@echo shaders ...
+	@python3 $(TOPDIR)/tools/gen_shaders.py $(TOPDIR)/platform/ps3/shaders $@ shaders_tmp
 
 -include $(DEPENDS)
 
